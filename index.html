@@ -534,7 +534,22 @@ function useLink(cfg) {
   keepLink(S.cfg); keepLink(cfg);
   S.cfg = cfg; KV.set('cfg', cfg); S.server = null; KV.del('server'); S.sess = null; KV.del('sess'); changed();
 }
-function isStandalone() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
+/* beta 1.68 (Mauro, 25/12: "some say that the app disappears from the device"): the icon put on the old address (github.io) opens the new address
+   inside its own window. Chrome says standalone there too, and never offers the installation (canShowAppBanners in its CustomTabDelegateFactory), so the app
+   took the old icon for the new one and nobody was told to put the new one. The page before is the old address: that is how the window is known.
+   It is read once, when the page opens, and kept for this window: after a reload the page before can be the app itself. */
+function appWindow() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
+function oldIcon() {
+  if (S.oldIcon == null) {
+    S.oldIcon = false;
+    if (appWindow()) {
+      try { S.oldIcon = isOldHost(new URL(document.referrer).hostname); } catch (e) {}
+      try { if (S.oldIcon) sessionStorage.setItem('eat-oldicon', '1'); else S.oldIcon = sessionStorage.getItem('eat-oldicon') === '1'; } catch (e) {}
+    }
+  }
+  return S.oldIcon;
+}
+function isStandalone() { return appWindow() && !oldIcon(); }
 /* the app put on the home screen opens its own address: it must carry the link, because on iPhone it does not see what Safari saved */
 function setManifest() {
   if (!S.cfg) return;
@@ -935,7 +950,11 @@ function backFromMore(msg) {
 
 /* ---------- first steps ---------- */
 /* ---------- putting the app on the phone or computer ---------- */
-function isInstalled() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true || KV.get('installed', false); }
+function isInstalled() { return isStandalone() || KV.get('installed', false); }
+/* "Not now" and "Already done" given in a page of the browser were about the old icon: from the old icon the new one is offered again, once */
+function installNoKey() { return oldIcon() ? 'oldIconNo' : 'installNo'; }
+function installTitle() { return (oldIcon() ? 'Put the new icon on this ' : 'Put CYP EAT on this ') + deviceWord(); }
+function installOld() { return oldIcon() ? '<p>CYP EAT has a new address, and you opened it from the old icon. The old icon still works. Keep it until the new one is on this ' + deviceWord() + '.</p>' : ''; }
 function installKind() {
   var ua = navigator.userAgent || '';
   if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
@@ -949,30 +968,30 @@ function installHow() {
   var k = installKind();
   if (k === 'ios') return 'In Safari: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.';
   if (k === 'android' && /Firefox/.test(navigator.userAgent || '')) return 'In Firefox: tap the three dots, then <strong>Add app to Home screen</strong> (or <strong>Install</strong>). If the home screen stays empty, go to the phone <strong>Settings</strong>, open <strong>Apps</strong>, then Firefox, and allow <strong>Home screen shortcuts</strong>.';
-  if (k === 'android') return 'In Chrome: tap the three dots at the top, then <strong>Install and create shortcut</strong> (on older phones: <strong>Install app</strong> or <strong>Add to Home screen</strong>). If it is not in the menu, tap <strong>Share…</strong> and look for <strong>Add to Home screen</strong>. If the home screen stays empty, go to the phone <strong>Settings</strong>, open <strong>Apps</strong>, then Chrome, and allow <strong>Home screen shortcuts</strong>.';
+  if (k === 'android') return (oldIcon() ? 'Tap' : 'In Chrome: tap') + ' the three dots at the top, then <strong>Install and create shortcut</strong> (on older phones: <strong>Install app</strong> or <strong>Add to Home screen</strong>). If it is not in the menu, tap <strong>Share…</strong> and look for <strong>Add to Home screen</strong>. If the home screen stays empty, go to the phone <strong>Settings</strong>, open <strong>Apps</strong>, then Chrome, and allow <strong>Home screen shortcuts</strong>.';
   if (k === 'firefox') return 'Firefox cannot install it, so open this page in Chrome or Edge.';
   if (k === 'safari') return 'In Safari: <strong>File</strong>, then <strong>Add to Dock</strong>.';
-  return 'In Chrome or Edge: click the install icon at the right of the address bar, then <strong>Install</strong>.';
+  return (oldIcon() ? 'Open <strong>eat.cicetekelo.org</strong> in Chrome or Edge. There, click' : 'In Chrome or Edge: click') + ' the install icon at the right of the address bar, then <strong>Install</strong>.';
 }
 /* the window: auto = opened by itself after sign in, else from More or Settings */
 function installModal() {
   var auto = S.instAuto, done = isStandalone() && !S.installEvt;
-  return sheet('it', 'Put CYP EAT on this ' + deviceWord(),
-    (done ? '<p>CYP EAT is already on this ' + deviceWord() + '. Open it from the home screen or the list of apps.</p>' : (S.installEvt ? '' : '<p>' + installHow() + '</p>')) +
-    small('Open it once with internet, and after that it opens without internet and sends what you save when internet is back.') +
+  return sheet('it', installTitle(),
+    (done ? '<p>CYP EAT is already on this ' + deviceWord() + '. Open it from the home screen or the list of apps.</p>' : installOld() + (S.installEvt ? '' : '<p>' + installHow() + '</p>')) +
+    small((oldIcon() ? 'Open the new icon once' : 'Open it once') + ' with internet, and after that it opens without internet and sends what you save when internet is back.') +
     (auto ? (S.installEvt ? btn('Not now', 'data-a="installNo"') : '<div class="two">' + btn('Already done', 'data-a="installNo"') + btn('Not now', 'data-a="installNo"') + '</div>') : ''),
     !done && S.installEvt ? btn('Install CYP EAT', 'data-a="install" data-focus', 'primary block') : '');
 }
 /* after sign in, once: only where installing is possible (Chrome and Edge say so; iPhone, Android and Safari always) */
 function installAsk() {
-  if (S.instAsked || S.modal || !S.sess || isInstalled() || KV.get('installNo', false)) return;
+  if (S.instAsked || S.modal || !S.sess || isInstalled() || KV.get(installNoKey(), false)) return;
   var k = installKind();
-  if ((k === 'chromium' || k === 'firefox') && !S.installEvt) return;
+  if ((k === 'chromium' || k === 'firefox') && !S.installEvt && !oldIcon()) return;
   S.instAsked = true; S.instAuto = true; openModal(installModal);
 }
 function installBox() {
-  if (isInstalled() || KV.get('installNo', false)) return '';
-  return card(h3('Put CYP EAT on this ' + deviceWord()) + (S.installEvt ? btn('Install CYP EAT', 'data-a="install"') : '<p>' + installHow() + '</p>') + btn('Not now', 'data-a="installNo"'));
+  if (isInstalled() || KV.get(installNoKey(), false)) return '';
+  return card(h3(installTitle()) + installOld() + (S.installEvt ? btn('Install CYP EAT', 'data-a="install"') : '<p>' + installHow() + '</p>') + btn('Not now', 'data-a="installNo"'));
 }
 function installCard() { return btn('Put CYP EAT on this ' + deviceWord(), 'data-a="installOpen"', '', 'phone'); }
 var SCREENS = {};
@@ -3309,7 +3328,7 @@ function openWithLink(text) {
 A.linkOpen = function () { openWithLink(S.f.lk); };
 A.linkClip = function () { navigator.clipboard.readText().then(function (t) { S.f.lk = t; openWithLink(t); }, function () { S.msg = 'The phone did not let CYP EAT read the copied link, so paste it in the box.'; render(); }); };
 A.install = function () { if (!S.installEvt) return; var ev = S.installEvt; ev.prompt(); S.installEvt = null; if (S.modal) closeModal(); ev.userChoice.then(function (r) { if (r && r.outcome === 'accepted') KV.set('installed', true); render(); }, function () {}); };
-A.installNo = function () { KV.set('installNo', true); if (S.modal) closeModal(); render(); };
+A.installNo = function () { KV.set(installNoKey(), true); if (S.modal) closeModal(); render(); };
 A.installOpen = function () { S.instAuto = false; openModal(installModal); };
 A.setupSave = function () {
   var f = S.f, ok = function (p) { return /^\d{4}$/.test(p || ''); };
@@ -4255,7 +4274,8 @@ document.addEventListener('input', function (e) { var t = e.target; if (t && t.t
    Nothing is lost: what cannot go now (no internet, a PIN changed) stays here and the bridge tries again at the next opening. ===== */
 var EAT_HOME = 'https://eat.cicetekelo.org/', EAT_OLD_HOSTS = ['maurobif-blip.github.io'];
 /* the tests take the place of the old address on localhost (window.EAT_BRIDGE_TEST = the new address) */
-function onOldHome() { return EAT_OLD_HOSTS.indexOf(location.hostname) >= 0 || (!!window.EAT_BRIDGE_TEST && location.hostname === 'localhost'); }
+function isOldHost(h) { return EAT_OLD_HOSTS.indexOf(h) >= 0 || (!!window.EAT_BRIDGE_TEST && h === 'localhost'); }
+function onOldHome() { return isOldHost(location.hostname); }
 function eatHome() { return window.EAT_BRIDGE_TEST || EAT_HOME; }
 function bridgeLeft() {
   var q = qFresh(), stuck = KV.get('qstuck', {});
