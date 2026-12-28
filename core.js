@@ -1,6 +1,6 @@
 /* CYP EAT: the rules. The same text runs in the Google script (shared database), in the app (to show a change at once)
    and in the tests. Plain ES5 so it runs everywhere. */
-var EAT_VERSION = 'beta 1.70';
+var EAT_VERSION = 'beta 1.71';
 /* beta 1.70: the Google client of the CYP apps (the same of CYP EDU; not a secret) and the domain of the work accounts */
 var EAT_CLIENT = '166150307011-am73tt7tuchl77ncu0dhl92jom7v6lm9.apps.googleusercontent.com', EAT_WORK = 'cicetekelo.org';
 var EAT_MEALS = ['Breakfast', 'Lunch', 'Dinner'];
@@ -106,7 +106,7 @@ function eatFrac(t) {
 }
 function eatKey(type, centre, date, meal) { return type + '|' + centre + '|' + date + '|' + (meal || ''); }
 function eatPublicSettings(s) {
-  return { rev: s.rev, entry: s.entry ? { salt: s.entry.salt } : null, admin: s.admin ? { salt: s.admin.salt } : null, delivery: s.delivery ? { salt: s.delivery.salt } : null };
+  return { rev: s.rev, entry: s.entry ? { salt: s.entry.salt } : null, admin: s.admin ? { salt: s.admin.salt } : null, delivery: s.delivery ? { salt: s.delivery.salt || '', open: !!s.delivery.open } : null };
 }
 
 /* ---------- reading entries ---------- */
@@ -929,6 +929,30 @@ function eatReaderStats(db, last) {
   }
   return { n: n, f: f };
 }
+/* beta 1.71 (comment of Mauro, 28/12, note 29755: "qui mi hai letto 5, come è possibile"; the paper says 02, and the clerk writes the 2 like an R
+   and the 4 like an A): the photo is read twice, in two ways (readTwo_ on the Google side). Where the two readings give different quantities the
+   quantity is not filled in: it stays in r.doubt { food: [first, second] }, 0 when a reading did not see that food, and the person writes it
+   looking at the photo. r.q1 keeps what the first reading said, for the statistics of the reader. The red number: r.noDoubt [first, second].
+   What the first reading left empty (number, date, centre) is taken from the second. */
+function eatReadMerge(a, b) {
+  a = a || []; if (!b || !b.length) return a;
+  var used = [], left = function () { return b.filter(function (x) { return used.indexOf(x) < 0; }); }, nos = a.map(function (r) { return r.no; });
+  var hit = a.map(function (r) { var m = r.no ? left().filter(function (x) { return x.no === r.no; })[0] : null; if (m) used.push(m); return m; });
+  a.forEach(function (r, i) {
+    var m = hit[i];
+    /* the same note with its number read differently: the same centre, or the only note left on both sides; never a note that is another one of the first reading */
+    if (!m) { var c = left().filter(function (x) { return !x.no || nos.indexOf(x.no) < 0; }); m = c.filter(function (x) { return r.centre && x.centre === r.centre; })[0] || (a.length === 1 && b.length === 1 ? c[0] : null); if (m) used.push(m); }
+    if (!m) return;
+    if (r.no && m.no && r.no !== m.no) r.noDoubt = [r.no, m.no];
+    if (!r.no && m.no) r.no = m.no; if (!r.date && m.date) r.date = m.date; if (!r.centre && m.centre) { r.centre = m.centre; r.placeText = m.placeText; }
+    var q = {}, d = {}, any = false, ids = {}, k; for (k in r.q) ids[k] = 1; for (k in m.q) ids[k] = 1;
+    for (k in ids) { var x = Number((r.q || {})[k]) || 0, y = Number((m.q || {})[k]) || 0; if (x === y) { if (x) q[k] = x; } else { d[k] = [x, y]; any = true; } }
+    if (any) { r.q1 = r.q || {}; r.q = q; r.doubt = d; }
+  });
+  /* the first reading saw only a note with no number (the one beside, cut at the edge): the numbered note of the second is added */
+  if (!nos.some(Boolean)) left().filter(function (x) { return x.no; }).forEach(function (x) { a.push(x); });
+  return a;
+}
 function eatReaderWrong(e) {
   var r = e.data.read; if (!r) return false;
   if (r.no !== e.data.no || r.date !== e.date || r.centre !== e.centre) return true;
@@ -1466,6 +1490,13 @@ function eatApply(db, mode, op, nowIso, info) {
     info.audit.push({ time: nowIso, who: 'Overview', action: 'PIN changed', detail: op.which === 'entry' ? 'Data entry PIN' : (op.which === 'delivery' ? 'Deliveries PIN' : 'Overview PIN') });
     return { ok: true };
   }
+  /* beta 1.71: Deliveries opens with a tap, or asks its PIN again (the PIN set before stays; a new PIN also asks it again) */
+  if (k === 'pin_open') {
+    var dl = db.settings.delivery || {}; if (!op.on && !dl.salt) return { ok: false, error: 'fields' };
+    dl.open = !!op.on; db.settings.delivery = dl; db.settings.rev = ++db.rev;
+    info.audit.push({ time: nowIso, who: 'Overview', action: 'PIN changed', detail: op.on ? 'Deliveries opens without a PIN' : 'Deliveries asks its PIN' });
+    return { ok: true };
+  }
   return { ok: false, error: 'kind' };
 }
 /* keep only numbers and known fields */
@@ -1600,7 +1631,32 @@ function eatClean(db, type, d) {
 /* beta 1.70 (Mauro, 28/12): a device with no link sends what Google says of the person (an ID token). Google checks it again for the database
    (store.googleCheck): made for the CYP apps, not expired, address verified, an account of the Workspace of cicetekelo.org (hd). Only then the
    answer has the key, the one of the link of the staff. It opens nothing by itself: each access still wants its PIN. The only call without the key */
+/* beta 1.71 (Mauro, 28/12: "non voglio che si entri con Google in enter data o in deliveries. In overview si"; the person of the deliveries
+   "dovrebbe essere senza PIN addirittura"): a device with no link opens Enter data and Deliveries with their PIN, checked here before a key
+   is given; Deliveries with no PIN when the Overview says so (settings.delivery.open). Each gets a key of its own (store.partKey), never the
+   one of the link: the key of Enter data opens Enter data and Deliveries, the key of Deliveries only the delivery notes. The Overview needs the
+   work account or the link. Wrong PINs without the link are counted apart from those of the devices in use (settings.guess), so a stranger who
+   tries cannot lock the canteens out: 5 wrong, one minute, then 2, 4, 8, up to an hour */
+function eatOpenPin(req, store) {
+  if (!store.key() || !store.partKey) return { ok: false, error: 'open_off' };
+  var db = store.load() || eatNewDb(), s = db.settings, m = req.mode, st = s[m], now = store.now();
+  function give() { var k = store.partKey(m); return { ok: true, key: k, hello: eatHandle({ key: k, action: 'hello' }, store) }; }
+  if (m === 'delivery' && st && st.open) return give();
+  if (!st || !st.salt) return { ok: false, error: 'no_pin' };
+  var g = s.guess && s.guess[m] || { n: 0, until: '' };
+  if (g.until && now < g.until) return { ok: false, error: 'locked', until: g.until };
+  if (!req.cred) return { ok: false, error: 'ask', salt: st.salt };
+  if (!s.guess) s.guess = {};
+  if (String(req.cred) !== st.cred) {
+    g.n++; g.until = g.n % 5 ? '' : new Date(Date.parse(now) + Math.min(60, Math.pow(2, g.n / 5 - 1)) * 60000).toISOString();
+    s.guess[m] = g; store.save(db, null);
+    return { ok: false, error: g.until ? 'locked' : 'pin', until: g.until };
+  }
+  if (g.n) { delete s.guess[m]; store.save(db, null); }
+  return give();
+}
 function eatOpen(req, store) {
+  if (req.mode === 'entry' || req.mode === 'delivery') return eatOpenPin(req, store);
   if (!store.googleCheck || !store.key()) return { ok: false, error: 'open_off' };
   var t = store.googleCheck(String(req.idToken || ''));
   if (!t || t.aud !== EAT_CLIENT || !t.verified || !(Number(t.exp) * 1000 > Date.parse(store.now()))) return { ok: false, error: 'google' };
@@ -1608,12 +1664,18 @@ function eatOpen(req, store) {
   if (String(t.hd || '').toLowerCase() !== EAT_WORK || email.split('@').length !== 2 || email.split('@')[1] !== EAT_WORK) return { ok: false, error: 'not_work', email: email };
   return { ok: true, key: store.key() };
 }
+var EAT_PART_CALLS = ['hello', 'login', 'sync', 'photo_put', 'inbox_list', 'inbox_read', 'inbox_done', 'gift_photo', 'read'];
 function eatHandle(req, store) {
   if (req && req.action === 'open' && !req.key) return eatOpen(req, store);
-  if (!req || !store.key() || req.key !== store.key()) return { ok: false, error: 'key' };
+  /* beta 1.71: the keys given without the link: Deliveries only, or Enter data and Deliveries */
+  var part = '', pk = String(req && req.key || '');
+  if (store.key() && store.partKey) ['entry', 'delivery'].forEach(function (m) { if (pk.indexOf(m + '.') === 0 && pk === store.partKey(m)) part = m; });
+  if (!req || !store.key() || (!part && req.key !== store.key())) return { ok: false, error: 'key' };
+  if (part && (EAT_PART_CALLS.indexOf(req.action) < 0 || (part === 'entry' && req.mode === 'admin'))) return { ok: false, error: 'rights' };
+  var lim = part === 'delivery'; if (lim) req.mode = 'delivery';
   var db = store.load() || eatNewDb(), now = store.now(), a = req.action, s = db.settings, i;
   var upgraded = eatUpgrade(db);
-  function pub() { return { settings: eatPublicSettings(s), names: db.names, centres: db.centres, items: db.items }; }
+  function pub() { return { settings: eatPublicSettings(s), names: lim ? [] : db.names, centres: db.centres, items: db.items }; }
   if (a === 'hello') { var h = pub(); h.ok = true; h.empty = !s.entry || !s.admin; h.now = now; h.version = EAT_VERSION; return h; }
   if (a === 'setup') {
     if (s.entry && s.admin) return { ok: false, error: 'not_empty' };
@@ -1627,8 +1689,10 @@ function eatHandle(req, store) {
   var mode = EAT_MODES.indexOf(req.mode) >= 0 ? req.mode : 'entry';
   if (!s.fails) s.fails = {}; if (!s.lock) s.lock = {};
   if (!s[mode]) return { ok: false, error: mode === 'delivery' ? 'no_pin' : 'empty' };
-  if (s.lock[mode] && now < s.lock[mode]) return { ok: false, error: 'locked', until: s.lock[mode] };
-  if (!req.cred || req.cred !== s[mode].cred) {
+  var noPin = mode === 'delivery' && !!s.delivery.open;
+  if (!noPin && s.lock[mode] && now < s.lock[mode]) return { ok: false, error: 'locked', until: s.lock[mode] };
+  if (!noPin && (!req.cred || req.cred !== s[mode].cred)) {
+    if (req.cred === 'open') return { ok: false, error: 'pin' };   /* beta 1.71: a phone that opened Deliveries when it had no PIN: not a wrong PIN */
     s.fails[mode] = (s.fails[mode] || 0) + 1;
     if (s.fails[mode] >= 5) { s.fails[mode] = 0; s.lock[mode] = new Date(Date.parse(now) + 60000).toISOString(); }
     store.save(db, null);
@@ -1652,7 +1716,7 @@ function eatHandle(req, store) {
         return store.inbox.put(pid, pim, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(pat) && pat <= now ? pat : now);
       }
       if (a === 'inbox_list') return { ok: true, items: store.inbox.list() };
-      if (a === 'inbox_read') return store.inbox.read(String(req.photo || ''), db, req.part === 'image' || req.part === 'reads' ? req.part : '');
+      if (a === 'inbox_read') return store.inbox.read(String(req.photo || ''), db, req.part === 'image' || req.part === 'reads' ? req.part : '', !!req.twice);
       return store.inbox.done(String(req.photo || ''), !!req.discard);
     } catch (errI) { return { ok: false, error: 'inbox', detail: String(errI).slice(0, 200) }; }
   }
@@ -1671,7 +1735,7 @@ function eatHandle(req, store) {
     var img = String(req.image || '');
     if (!img || img.length > 6000000 || !/^[A-Za-z0-9+\/=]+$/.test(img)) return { ok: false, error: 'image' };
     if (req.kind === 'plan') { if (!store.readPlan) return { ok: false, error: 'no_reader' }; try { return store.readPlan(img, db); } catch (err2) { return { ok: false, error: 'reader', detail: String(err2).slice(0, 200) }; } }
-    try { return store.read(img, db); } catch (err) { return { ok: false, error: 'reader', detail: String(err).slice(0, 200) }; }
+    try { return store.read(img, db, !!req.twice); } catch (err) { return { ok: false, error: 'reader', detail: String(err).slice(0, 200) }; }
   }
   if (a === 'note_read') {
     if (mode !== 'admin') return { ok: false, error: 'rights' };
@@ -1700,9 +1764,9 @@ function eatHandle(req, store) {
   var since = Number(req.since) || 0, out = pub();
   out.ok = true; out.results = results; out.rev = db.rev; out.now = now; out.full = since === 0; out.reader = !!(store.readerOn && store.readerOn()); out.who = store.readerWho ? store.readerWho() : ''; if (mode === 'admin' && store.backupInfo) out.backup = store.backupInfo();
   out.entries = [];
-  for (i = 0; i < db.entries.length; i++) if (db.entries[i].rev > since) out.entries.push(db.entries[i]);
+  for (i = 0; i < db.entries.length; i++) if (db.entries[i].rev > since && (!lim || db.entries[i].type === 'note')) out.entries.push(db.entries[i]);
   out.comments = [];
   for (i = 0; i < db.comments.length; i++) if (db.comments[i].rev > since && (mode === 'admin')) out.comments.push(db.comments[i]);
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { eatOpen: eatOpen, EAT_CLIENT: EAT_CLIENT, EAT_WORK: EAT_WORK, eatGiftId: eatGiftId, eatIsGift: eatIsGift, eatGift: eatGift, eatGifts: eatGifts, eatNoteTrash: eatNoteTrash, eatPantry: eatPantry, eatPantryNeed: eatPantryNeed, eatPantryState: eatPantryState, eatPantryStart: eatPantryStart, EAT_PANTRY: EAT_PANTRY, eatScore: eatScore, eatScoreAll: eatScoreAll, EAT_SCORE: EAT_SCORE, eatOrder: eatOrder, eatRefNeed: eatRefNeed, eatRefSize: eatRefSize, eatUsual: eatUsual, eatUsualDays: eatUsualDays, eatChickenPieces: eatChickenPieces, eatNotePrompt: eatNotePrompt, eatNoteFacts: eatNoteFacts, eatNoteNow: eatNoteNow, eatValid: eatValid, eatFixedDay: eatFixedDay, eatCountedDay: eatCountedDay, eatUnacc: eatUnacc, eatUsage: eatUsage, EAT_ALT: EAT_ALT, EAT_OTHER: EAT_OTHER, eatDinLeft: eatDinLeft, eatPortionSize: eatPortionSize, eatPlanRead: eatPlanRead, eatPlanDay: eatPlanDay, eatPlanCheck: eatPlanCheck, eatPlanOthers: eatPlanOthers, eatNewDb: eatNewDb, eatApply: eatApply, eatHandle: eatHandle, eatMealUse: eatMealUse, eatNote: eatNote, eatOverall: eatOverall, eatSummary: eatSummary, eatHoliday: eatHoliday, EAT_HOLIDAYS: EAT_HOLIDAYS, eatShortTol: eatShortTol, eatPortionStats: eatPortionStats, eatPortionsDay: eatPortionsDay, eatCountAtStart: eatCountAtStart, eatNoteNoGuess: eatNoteNoGuess, eatPlacesIn: eatPlacesIn, eatPartGuess: eatPartGuess, eatReaderStats: eatReaderStats, eatReaderExamples: eatReaderExamples, eatReaderWrong: eatReaderWrong, eatNoteUsual: eatNoteUsual, eatNoteOdd: eatNoteOdd, eatReaderLessons: eatReaderLessons, eatReaderKnow: eatReaderKnow, eatGuessMeals: eatGuessMeals, eatNoteNear: eatNoteNear, eatNoteDate: eatNoteDate, eatNotes: eatNotes, eatNoteGaps: eatNoteGaps, eatNoteNo: eatNoteNo, eatUpgrade: eatUpgrade, eatConv: eatConv, eatStock: eatStock, eatWeekCheck: eatWeekCheck, eatFixed: eatFixed, EAT_MEALS_ON: EAT_MEALS_ON, EAT_PACKS: EAT_PACKS, eatPlaceMatch: eatPlaceMatch, eatNoteQ: eatNoteQ, eatNoteHas: eatNoteHas, eatPlates: eatPlates, eatCanteens: eatCanteens, eatPlaces: eatPlaces, eatDayUse: eatDayUse, eatDayMenu: eatDayMenu, eatDayRows: eatDayRows, eatUsesOfDay: eatUsesOfDay, eatNum: eatNum, eatLeft: eatLeft, eatWeekCount: eatWeekCount, eatNoteUntil: eatNoteUntil, eatPerPlate: eatPerPlate, eatBaseOf: eatBaseOf, eatAccount: eatAccount, eatShortBig: eatShortBig, eatUnaccBig: eatUnaccBig, EAT_TOL: EAT_TOL, eatRows: eatRows, eatMenuOf: eatMenuOf, eatGet: eatGet, eatKey: eatKey, eatMonday: eatMonday, eatAddDays: eatAddDays, eatToday: eatToday, eatWeekday: eatWeekday, EAT_VERSION: EAT_VERSION };
+if (typeof module !== 'undefined') module.exports = { eatReadMerge: eatReadMerge, eatOpen: eatOpen, EAT_CLIENT: EAT_CLIENT, EAT_WORK: EAT_WORK, eatGiftId: eatGiftId, eatIsGift: eatIsGift, eatGift: eatGift, eatGifts: eatGifts, eatNoteTrash: eatNoteTrash, eatPantry: eatPantry, eatPantryNeed: eatPantryNeed, eatPantryState: eatPantryState, eatPantryStart: eatPantryStart, EAT_PANTRY: EAT_PANTRY, eatScore: eatScore, eatScoreAll: eatScoreAll, EAT_SCORE: EAT_SCORE, eatOrder: eatOrder, eatRefNeed: eatRefNeed, eatRefSize: eatRefSize, eatUsual: eatUsual, eatUsualDays: eatUsualDays, eatChickenPieces: eatChickenPieces, eatNotePrompt: eatNotePrompt, eatNoteFacts: eatNoteFacts, eatNoteNow: eatNoteNow, eatValid: eatValid, eatFixedDay: eatFixedDay, eatCountedDay: eatCountedDay, eatUnacc: eatUnacc, eatUsage: eatUsage, EAT_ALT: EAT_ALT, EAT_OTHER: EAT_OTHER, eatDinLeft: eatDinLeft, eatPortionSize: eatPortionSize, eatPlanRead: eatPlanRead, eatPlanDay: eatPlanDay, eatPlanCheck: eatPlanCheck, eatPlanOthers: eatPlanOthers, eatNewDb: eatNewDb, eatApply: eatApply, eatHandle: eatHandle, eatMealUse: eatMealUse, eatNote: eatNote, eatOverall: eatOverall, eatSummary: eatSummary, eatHoliday: eatHoliday, EAT_HOLIDAYS: EAT_HOLIDAYS, eatShortTol: eatShortTol, eatPortionStats: eatPortionStats, eatPortionsDay: eatPortionsDay, eatCountAtStart: eatCountAtStart, eatNoteNoGuess: eatNoteNoGuess, eatPlacesIn: eatPlacesIn, eatPartGuess: eatPartGuess, eatReaderStats: eatReaderStats, eatReaderExamples: eatReaderExamples, eatReaderWrong: eatReaderWrong, eatNoteUsual: eatNoteUsual, eatNoteOdd: eatNoteOdd, eatReaderLessons: eatReaderLessons, eatReaderKnow: eatReaderKnow, eatGuessMeals: eatGuessMeals, eatNoteNear: eatNoteNear, eatNoteDate: eatNoteDate, eatNotes: eatNotes, eatNoteGaps: eatNoteGaps, eatNoteNo: eatNoteNo, eatUpgrade: eatUpgrade, eatConv: eatConv, eatStock: eatStock, eatWeekCheck: eatWeekCheck, eatFixed: eatFixed, EAT_MEALS_ON: EAT_MEALS_ON, EAT_PACKS: EAT_PACKS, eatPlaceMatch: eatPlaceMatch, eatNoteQ: eatNoteQ, eatNoteHas: eatNoteHas, eatPlates: eatPlates, eatCanteens: eatCanteens, eatPlaces: eatPlaces, eatDayUse: eatDayUse, eatDayMenu: eatDayMenu, eatDayRows: eatDayRows, eatUsesOfDay: eatUsesOfDay, eatNum: eatNum, eatLeft: eatLeft, eatWeekCount: eatWeekCount, eatNoteUntil: eatNoteUntil, eatPerPlate: eatPerPlate, eatBaseOf: eatBaseOf, eatAccount: eatAccount, eatShortBig: eatShortBig, eatUnaccBig: eatUnaccBig, EAT_TOL: EAT_TOL, eatRows: eatRows, eatMenuOf: eatMenuOf, eatGet: eatGet, eatKey: eatKey, eatMonday: eatMonday, eatAddDays: eatAddDays, eatToday: eatToday, eatWeekday: eatWeekday, EAT_VERSION: EAT_VERSION };

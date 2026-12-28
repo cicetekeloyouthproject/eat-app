@@ -396,6 +396,17 @@ textarea.cyp-input{resize:none}
 .lkform { display: grid; gap: var(--space-3); }
 .lkform p { margin: 0; }
 .gsibtn { min-height: 48px; display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
+/* beta 1.71: the window of a note already saved: the saved note and the one on the page, one under the other */
+.twin { margin: 0; display: grid; gap: var(--space-1); }
+.twin dt { font-weight: 700; }
+.twin dd { margin: 0 0 var(--space-2); }
+.twinimg { display: block; width: 100%; max-height: 46vh; object-fit: contain; object-position: left top; }
+.twinfoot { display: grid; gap: var(--space-2); }
+.twinfoot p { margin: 0; }
+/* beta 1.71: a missing number, with the notes before and after */
+.gapbtns { margin-top: var(--space-2); }
+.gapbtns .cyp-btn { height: auto; min-height: 48px; padding: var(--space-1) var(--space-2); white-space: normal; }
+.gapnear span { display: block; font-size: 0.8125rem; font-weight: 400; }
 </style>
 </head>
 <body>
@@ -532,6 +543,8 @@ function parseLink(text) {
   } catch (e) { return null; }
 }
 function linkCode(cfg) { return btoa(cfg.url + '|' + cfg.key).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+/* beta 1.71: what the key of this phone opens (eatHandle in core.js): 0 Deliveries, 1 Enter data and Deliveries, 2 the link: the three accesses */
+function keyRank(cfg) { return /^delivery\./.test(cfg.key) ? 0 : (/^entry\./.test(cfg.key) ? 1 : 2); }
 function useLink(cfg) {
   if (S.cfg && S.cfg.url === cfg.url && S.cfg.key === cfg.key) return;
   /* the changes waiting for the old link stay, and go to it (beta 1.37) */
@@ -564,7 +577,8 @@ function setManifest() {
 }
 function readLink() {
   var cfg = parseLink(location.search);
-  if (cfg) useLink(cfg);
+  /* beta 1.71: an icon made when this phone had only Deliveries does not take back what came later */
+  if (cfg && !(S.cfg && S.cfg.url === cfg.url && keyRank(cfg) < keyRank(S.cfg))) useLink(cfg);
   /* in the browser the address keeps the link, so "Add to Home Screen" keeps it too; the installed app does not show it */
   try { history.replaceState(null, '', location.pathname + (S.cfg && !isStandalone() ? '?db=' + linkCode(S.cfg) : '')); } catch (e) {}
   setManifest();
@@ -589,13 +603,16 @@ function post(req, ms, cfg, again) {
   return Promise.race([p, new Promise(function (ok, no) { setTimeout(function () { no(new Error('timeout')); }, ms); })]);
 }
 function saveServer() { KV.set('server', S.server); }
+function helloKeep(res) {
+  S.server = S.server || { rev: 0, entries: [], comments: [] };
+  S.server.settings = res.settings; S.server.names = res.names; S.server.centres = res.centres; S.server.items = res.items; S.server.empty = res.empty;
+  saveServer(); changed(); S.online = true;
+}
 function hello() {
   if (!S.cfg) return Promise.resolve(null);
   return post({ action: 'hello' }).then(function (res) {
     if (!res || !res.ok) return null;
-    S.server = S.server || { rev: 0, entries: [], comments: [] };
-    S.server.settings = res.settings; S.server.names = res.names; S.server.centres = res.centres; S.server.items = res.items; S.server.empty = res.empty;
-    saveServer(); changed(); S.online = true; return res;
+    helloKeep(res); return res;
   }).catch(function () { S.online = false; return null; });
 }
 var syncTimer = null;
@@ -1019,7 +1036,7 @@ SCREENS.setup = function () {
 SCREENS.signin = function () {
   /* beta 1.46 (review with the mobile skill): the three accesses first, under the thumb; how to put the app on the phone after them */
   return projectLogo() + title('Sign in') +
-    modeBtn('entry', 'food', 'Enter data', 'Food and people', true) + modeBtn('delivery', 'truck', 'Deliveries', 'Photo of the delivery note') + modeBtn('admin', 'chart', 'Overview', 'All centres') + installBox() +
+    modeBtn('entry', 'food', 'Enter data', 'Food and people', true) + modeBtn('delivery', 'truck', S.opening ? 'Opening…' : 'Deliveries', 'Photo of the delivery note') + modeBtn('admin', 'chart', 'Overview', 'All centres') + installBox() +
     (S.online ? '' : banner('warn', 'There is no internet, and without it you can sign in only on a phone that was already signed in.')) +
     /* beta 1.37: what is still on this phone goes by itself, whoever signs in */
     (waitingCount() ? banner('', waitWords() + ' made on this ' + deviceWord() + ' ' + (waitingCount() === 1 ? 'is' : 'are') + ' waiting to be sent. ' + (waitingCount() === 1 ? 'It goes' : 'They go') + ' by ' + (waitingCount() === 1 ? 'itself' : 'themselves') + ', with the access that made ' + (waitingCount() === 1 ? 'it' : 'them') + '.' +
@@ -1027,7 +1044,7 @@ SCREENS.signin = function () {
     '<p class="small muted center">CYP EAT ' + EAT_VERSION + '</p>';
 };
 /* the three accesses: the one most people use is the main button */
-function modeBtn(m, icon, label, sub, pri) { return '<div class="cyp-field">' + btn(label, 'data-a="mode" data-m="' + m + '"', pri ? 'primary block' : 'block', icon) + '<span class="cyp-field__help center">' + sub + '</span></div>'; }
+function modeBtn(m, icon, label, sub, pri) { return '<div class="cyp-field">' + btn(label, 'data-a="mode" data-m="' + m + '"' + (S.opening ? ' disabled' : ''), pri ? 'primary block' : 'block', icon) + '<span class="cyp-field__help center">' + sub + '</span></div>'; }
 SCREENS.pin = function () {
   var dots = ''; for (var i = 0; i < 4; i++) dots += '<i class="' + (i < S.pin.length ? 'f' : '') + '"></i>';
   var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'].map(function (k) {
@@ -1595,17 +1612,8 @@ SCREENS.deliveries = function () {
   var out = (S.sess.mode === 'admin' ? backBtn('overview', 'Weekly') : weekLink()) + title('Delivery notes') + '<p class="muted">Copy the delivery notes of Self Reliance once a week, one by one.</p>' + weekBar() +
     '<div class="two">' + btn('Add a delivery note', 'data-a="noteNew"', 'primary') + btn('Record a donation', 'data-a="giftNew"', '', 'gift') + '</div>' + inboxCard();
   /* beta 1.47 (Mauro, 7/12: "quelle che mi segnali come mancanti non le capisco") */
-  if (gaps.length) out += banner('danger', 'Missing notes: ' + gapsText(gaps) + '. The notes before and after these numbers are saved. Find these in the booklet and save them, or ask for a photo.' + (S.sess.mode === 'admin' ? ' A note cancelled or torn in the booklet: mark it below.' : ' Write a torn or cancelled note in a comment.'));
-  /* beta 1.61 (Mauro, comment of 18/12: "dammi possibilità di addressare questa cosa: era una bolla cancellata"): the office marks a missing
-     number as cancelled or torn; it is saved as a note without food, taken away (off), so the number is no longer missing and counts nowhere.
-     Saving a real note with that number later replaces it */
-  if (gaps.length && S.sess.mode === 'admin') {
-    var miss = []; gaps.forEach(function (g) { for (var x = g.from; x <= g.to && miss.length < 12; x++) miss.push(x); });
-    out += card(h3('Cancelled or torn notes') + list(miss.map(function (no) {
-      return S.f.voidAsk === String(no) ? '<div class="cyp-row"><div class="cyp-row__text"><b>No. ' + no + ' cancelled or torn?</b><span>It will not be counted as missing. If you find it later, save it as usual.</span><div class="two">' + btn('Yes, cancelled', 'data-a="noteVoid" data-no="' + no + '"', 'primary') + btn('No', 'data-a="noteVoidNo"') + '</div></div></div>'
-        : row('', 'No. ' + no, 'Not saved', btn('Cancelled or torn', 'data-a="noteVoidAsk" data-no="' + no + '"'));
-    }).join('')));
-  }
+  if (gaps.length) out += banner('danger', 'Missing notes: ' + gapsText(gaps) + '. The notes before and after these numbers are saved. ' + (S.sess.mode === 'admin' ? 'Find them below, one by one.' : 'Find these in the booklet and save them, or ask for a photo. Write a torn or cancelled note in a comment.'));
+  if (gaps.length && S.sess.mode === 'admin') out += gapsCard(db, gaps);
   /* beta 1.65: the bin of the delivery notes, for the office: a note removed by mistake comes back as it was */
   if (S.sess.mode === 'admin') out += giftsCard(db) + trashCard(db);
   var any = false;
@@ -1621,17 +1629,31 @@ SCREENS.deliveries = function () {
   if (!any) out += '<p class="muted">No delivery notes saved for this week.</p>';
   return out;
 };
+/* beta 1.71 (Mauro, comment of 28/12 on the card of General: "dove le vedo le bolle da controllare?"): for each missing number the note before
+   and the note after, which open with their photo (a photo of the booklet often shows two notes), a button to write the missing one with its
+   number already in the form, and, since beta 1.61 (comment of 18/12: "era una bolla cancellata"), Cancelled or torn: saved as a note without
+   food, taken away (off), so the number is no longer missing and counts nowhere. Saving a real note with that number later replaces it */
+function gapsCard(db, gaps) {
+  var miss = []; gaps.forEach(function (g) { for (var x = g.from; x <= g.to && miss.length < 12; x++) miss.push(x); });
+  function near(x, w) { var e = x && eatNote(db, x.no); return e ? btn('<span class="gapnear">Note ' + w + ': ' + esc(x.no) + '<span>' + esc(centreName(e.centre)) + ', ' + hmDay(e.date) + '</span></span>', 'data-a="noteOpen" data-no="' + esc(x.no) + '"') : ''; }
+  return card(h3('Find the missing notes') + small('One photo of the booklet can show two notes. Look for the missing note in the photo of the note before or after.') + list(miss.map(function (no) {
+    var n = eatNoteNear(db, no);
+    return '<div class="cyp-row"><div class="cyp-row__text">' + (S.f.voidAsk === String(no)
+      ? '<b>No. ' + no + ' cancelled or torn?</b><span>It will not be counted as missing. If you find it later, save it as usual.</span><div class="two">' + btn('Yes, cancelled', 'data-a="noteVoid" data-no="' + no + '"', 'primary') + btn('No', 'data-a="noteVoidNo"') + '</div>'
+      : '<b>No. ' + no + '</b><span>Not saved</span><div class="two gapbtns">' + near(n.prev, 'before') + near(n.next, 'after') + btn('Write note ' + no, 'data-a="noteGap" data-no="' + no + '"', 'primary') + btn('Cancelled or torn', 'data-a="noteVoidAsk" data-no="' + no + '"') + '</div>') + '</div></div>';
+  }).join('')));
+}
 SCREENS.note = function () {
   var db = view(), f = S.f, t = todayStr(), dl = S.sess.mode === 'delivery', pl = places(db), stock = db.items.filter(function (it) { return it.stock; });
   var others = pl.filter(function (c) { return c.id !== f.centre; });
   return (dl ? backBtn('snap', L('Back')) : backBtn('deliveries', L('Delivery notes'))) + (f.orig ? '' : langCard()) +
     title(f.orig ? 'Delivery note ' + esc(f.orig) : L('New delivery note')) + rdBox(f) +
     (f.photo && !(S.rd && f.rdId === S.rd.id) ? '<a class="cyp-btn" target="_blank" rel="noopener" href="https://drive.google.com/file/d/' + esc(f.photo) + '/view">' + ic('camera') + L('See the photo of the note') + '</a>' : '') +
-    card(field(L('Note number (the red number)'), 'nno', '<input id="nno" class="cyp-input num" type="text" inputmode="numeric" autocomplete="off" data-f="no" value="' + esc(f.no) + '"' + (f.orig ? '' : ' data-focus') + '>') +
+    card(field(L('Note number (the red number)'), 'nno', '<input id="nno" class="cyp-input num" type="text" inputmode="numeric" autocomplete="off" data-f="no" data-a-change="noteNoSet" value="' + esc(f.no) + '"' + (f.orig ? '' : ' data-focus') + '>') +
       field(L('Date on the note'), 'ndt', '<input id="ndt" class="cyp-input" type="date" max="' + t + '" data-f="date" value="' + esc(f.date) + '">') + noteDateNote(db, f)) +
     card(pl.length > 3 ? selectField(L(dl ? 'The note is for' : 'Centre'), 'ncen', (f.centre ? [] : [['', L('Choose')]]).concat(pl.map(function (c) { return [c.id, shown(c.name)]; })), f.centre, 'noteCentreSel')
       : choice(L(dl ? 'The note is for' : 'Centre'), pl.map(function (c) { return { l: esc(shown(c.name)), on: c.id === f.centre, at: 'data-a="noteCentre" data-id="' + c.id + '"' }; }), { name: 'ncen' })) +
-    card(h3(L('What is on the note')) + stock.map(function (it) { return qRow(it.id, foodName(it), it.unit, f.q[it.id], undefined, stepOf(it.unit)); }).join('') + noteOdd(db, f)) +
+    card(h3(L('What is on the note')) + stock.map(function (it) { return qRow(it.id, foodName(it), it.unit, f.q[it.id], undefined, stepOf(it.unit), doubtBox(f, it)); }).join('') + noteOdd(db, f)) +
     /* beta 1.47 (Mauro, 7/12: "apart for another place non si capisce benissimo perché ogni tanto è già fillata"): closed until it is needed;
        the place and the food start empty; once both are chosen, the quantity is estimated from the last notes of the two places */
     fold('noteparts', L('A part for another place') + ((f.parts || []).length ? ': ' + esc(partsText(db, f.parts)) : ''), (f.parts || []).length ? '' : L('Only when the note sends part of it to another place.'),
@@ -1643,7 +1665,7 @@ SCREENS.note = function () {
       btn(L('Add the part'), 'data-a="partAdd"'), true) +
     card(field(L('Remark on the note'), 'nrm', '<input id="nrm" class="cyp-input" type="text" data-f="remark" value="' + esc(f.remark) + '">', L('For two weeks, for Chinika House…')) +
       field(L('Received by'), 'nrc', '<input id="nrc" class="cyp-input" type="text" data-f="recv" value="' + esc(f.recv) + '">')) +
-    btn(L('Save the note'), 'data-a="noteSave"', 'primary block') +
+    btn(f.dupOk && f.dupOk === eatNoteNo(f.no) && f.dupOk !== f.orig ? L('Save and replace note ') + esc(f.dupOk) : L('Save the note'), 'data-a="noteSave"', 'primary block') +
     (S.rd && S.rd.inbox && f.rdId === S.rd.id ? inboxDropBtn(f) : '') +
     (f.orig ? btn(L('Remove this note'), 'data-a="noteOff"', 'danger') : '');
 };
@@ -1654,6 +1676,7 @@ function noteDateNote(db, f) {
   if (f.dateWas && f.date && f.dateWas !== f.date) out += banner('warn', 'The photo seems to say ' + sd(f.dateWas) + (f.dateWhy === 'after' ? ', after the day of the photo' : (f.dateWhy === 'order' ? ', long before the note saved just before' : ', too long ago')) + ': the date was set to ' + sd(f.date) + how + '. Check it with the photo.');
   else if (f.dateWhy === 'none' && S.rd && f.rdId === S.rd.id) out += banner('warn', 'Date not read. Set to ' + sd(f.date) + how + '. Check it with the photo.');
   if (f.noGuess && f.no) out += banner('warn', 'Red number not read. ' + esc(f.no) + ' is the next number of the booklet used last. Check it with the photo.');
+  if (f.noDoubt && !f.noGuess && f.noDoubt.indexOf(eatNoteNo(f.no)) >= 0 && S.rd && f.rdId === S.rd.id) out += banner('warn', 'Red number not clear: ' + esc(f.noDoubt.join(' or ')) + '. Check it with the photo.');
   var nr = f.no && f.date ? eatNoteNear(db, f.no) : null;
   if (nr && nr.prev && f.date < nr.prev.date) out += small('Note ' + esc(nr.prev.no) + ' is of ' + sd(nr.prev.date) + ': this date is earlier. Right if the note was back dated, else check it.');
   return out;
@@ -2342,7 +2365,10 @@ SCREENS.settings = function () {
     places: function () { return placesCard(db); },
     pins: function () {
       return card(h3('PINs') + btn('Change the data entry PIN', 'data-a="pinChange" data-w="entry"') + btn('Change the overview PIN', 'data-a="pinChange" data-w="admin"') + btn(db.settings && db.settings.delivery ? 'Change the deliveries PIN' : 'Set the deliveries PIN', 'data-a="pinChange" data-w="delivery"') + small('Deliveries: the person who brings the food takes a photo of each delivery note.')) +
-        card(h3('Link to the app') + btn('Copy the link', 'data-a="copyLink"') + small('Who has a cicetekelo.org account needs no link: they open eat.cicetekelo.org and sign in with Google, then write the PIN. Send the link only to the others. The PIN decides whether it opens data entry, deliveries or the overview. Send the link and the PIN in two separate messages.'));
+        (db.settings && db.settings.delivery ? card(h3('How Deliveries opens') + choice('', [{ l: 'PIN once on each phone', on: !db.settings.delivery.open, at: 'data-a="delOpenSet" data-v=""' }, { l: 'No PIN', on: !!db.settings.delivery.open, at: 'data-a="delOpenSet" data-v="1"' }], { aria: 'How Deliveries opens' }) +
+          small('With no PIN, anyone who opens eat.cicetekelo.org can see, save, change and remove the delivery notes.')) : '') +
+        card(h3('Open CYP EAT on a new phone') + '<p>Open eat.cicetekelo.org. No link is needed.</p>' + small('Enter data asks its PIN. Deliveries asks its PIN once' + (db.settings && db.settings.delivery && db.settings.delivery.open ? ', and now it has no PIN' : '') + '. Overview asks a cicetekelo.org account once, then its PIN.') +
+          btn('Copy the link', 'data-a="copyLink"') + small('The link is for the overview on a phone with no cicetekelo.org account. Send the link and the PIN in two separate messages.'));
     },
     reader: function () {
       /* beta 1.47: what the reader is told besides the photo: the last notes of each place and the corrections of the office */
@@ -2864,7 +2890,12 @@ function startSession() {
   enter(S.scr); render(); sync(); outFlush(); inboxDoneFlush();
   setTimeout(installAsk, 1500);
 }
-function signOut(msg) { S.hist = []; S.sess = null; KV.del('sess'); S.scr = 'signin'; S.pin = ''; S.msg = msg || ''; S.notice = msg || ''; render(); }
+function signOut(msg) {
+  /* beta 1.71: the kept PIN of Deliveries is not valid any more */
+  if (msg && S.sess && S.sess.mode === 'delivery') KV.del('dcred');
+  if (msg) hello();   /* the new PIN has a new salt: without it the right PIN reads as wrong until the app is opened again */
+  S.hist = []; S.sess = null; KV.del('sess'); S.scr = 'signin'; S.pin = ''; S.msg = msg || ''; S.notice = msg || ''; render();
+}
 
 /* ===================== actions ===================== */
 var A = {};
@@ -3080,7 +3111,7 @@ function inboxList() {
    "Reading the photo…" and can be written meanwhile). While one photo is checked, the next is read on Google and its picture kept here,
    so Next opens it at once. An older script answers both at once, as before. */
 S.inboxImg = {};
-function inboxGet(photo, part, ms) { return post({ action: 'inbox_read', mode: S.sess.mode, cred: S.sess.cred, photo: photo, part: part }, ms); }
+function inboxGet(photo, part, ms) { return post({ action: 'inbox_read', mode: S.sess.mode, cred: S.sess.cred, photo: photo, part: part, twice: 1 }, ms); }
 function inboxPrefetch() {
   var L = inboxLeft(), i = inboxAt(), nx = L.length > 1 && i >= 0 ? L[(i + 1) % L.length] : null; if (!nx || S.inboxImg[nx.photo]) return;
   var keep = {}; keep[nx.photo] = { pending: true }; if (S.rd && S.rd.inbox && S.inboxImg[S.rd.inbox]) keep[S.rd.inbox] = S.inboxImg[S.rd.inbox]; S.inboxImg = keep;
@@ -3104,7 +3135,7 @@ function inboxOpen(it) {
     S.dv = { step: 'start' }; S.dvBack = null; S.notePre = null; S.noteNo = ''; go('note'); S.f.rdId = rd.id; S.f.photo = rd.photo;
     if (rd.at) S.f.date = eatToday(rd.at);
     var done = function (r) {
-      var rk = rdKeep(r && r.ok ? r.reads : []); rd.reads = rk.reads; rd.cut = rk.cut; rd.state = rd.reads.length ? 'read' : 'failed';
+      var rk = rdKeep(r && r.ok ? r.reads : []); rd.reads = rk.reads; rd.cut = rk.cut; rd.side = rk.side; rd.state = rd.reads.length ? 'read' : 'failed';
       rd.why = rd.reads.length ? '' : (RDWHY[r && r.why] || (r && r.why ? 'the photo reader gave an error' : (r && r.ok ? 'the photo is not clear' : 'no answer from the photo reader')));
       rdApply(rd); if (S.rd === rd && !S.modal) { S.keepScroll = true; render(); }
     };
@@ -3165,7 +3196,14 @@ var BEM = {
   'The date cannot be after today.': 'Moneni ubushiku: bufwile ukuba lelo nangu kale.',
   'Choose who the note is for.': 'Saleni incende.',
   'Write at least one quantity.': 'Lembeni ubwingi bwa cakulya cimo.',
-  'Press Save again to replace it.': 'Tinikeni Sungeni nakabili.',
+  'Saved': 'Iyasungwa kale',
+  'On this photo': 'Pa cikope ici',
+  'On this page': 'Pe bula ili',
+  'Keep the saved note': 'Shileni note iyasungwa kale',
+  'Open the saved note': 'Isuleni note iyasungwa kale',
+  'Correct the number': 'Lungikeni inambala',
+  'Replace the saved note': 'Pyanikeni note iyasungwa kale',
+  'Save and replace note ': 'Sungeni no kupyanika note ',
   ' is already saved': ' yalisungwa kale'
 };
 var BEMFOOD = { mm: 'Ubunga', chk: 'Inkoko', egg: 'Amani', fsh: 'Isabi', bea: 'Cilemba', prk: 'Inama ya nkumba', sau: 'Soseji', brd: 'Umukate' };
@@ -3195,11 +3233,11 @@ A.photo = function (el) {
 function rdRead(rd) {
   if (rd.state === 'offline') return;
   clearInterval(S.rdTick); S.rdTick = setInterval(function () { var el = document.getElementById('rdsec'); if (el && S.rd === rd && rd.state === 'reading') el.textContent = Math.round((Date.now() - rd.t0) / 1000); else if (rd.state !== 'reading') clearInterval(S.rdTick); }, 1000);
-  post({ action: 'read', mode: S.sess.mode, cred: S.sess.cred, image: rd.data }, 90000).then(function (res) {
+  post({ action: 'read', mode: S.sess.mode, cred: S.sess.cred, image: rd.data, twice: 1 }, 90000).then(function (res) {
     if (res && res.error === 'pin') return signOut('The deliveries PIN has changed, so sign in again.');
     if (res && res.photo) rd.photo = res.photo;
     var all = res && res.ok ? (res.reads || [res.read || {}]) : [];
-    var rk = rdKeep(all); rd.reads = rk.reads; rd.cut = rk.cut;
+    var rk = rdKeep(all); rd.reads = rk.reads; rd.cut = rk.cut; rd.side = rk.side;
     rd.state = rd.reads.length ? 'read' : 'failed';
     rd.why = res && !res.ok ? ({ no_reader: 'the photo reader is not set up', reader_busy: 'the photo reader is busy', reader_key: 'the key of the photo reader is wrong' }[res.error] || 'the photo reader gave an error') : (rd.reads.length ? '' : 'the photo is not clear');
     rdApply(rd);
@@ -3207,11 +3245,15 @@ function rdRead(rd) {
 }
 /* beta 1.48 (Mauro, 7/12: "le quantità erano chiarissime ma l'app ne portava zero", note 29723): the booklet open shows the next note cut at
    the edge (29724, no place, no quantities), read first. When a note of the photo has quantities, the notes without any are left out and named */
+/* beta 1.71 (note 29756, 28/12): the note beside, cut at the edge, has no red number in sight; its 2 trays were put on the form of the note in
+   the middle, and on 14/12 one was saved a second time under a guessed number. With a numbered note in the photo, a note without number is left out */
 function rdKeep(list) {
-  var hasQ = function (r) { for (var k in (r.q || {})) if (r.q[k] > 0) return true; return false; };
-  var all = (list || []).filter(function (r) { return r && (r.no || r.centre || hasQ(r)); }), full = all.filter(hasQ);
-  if (!full.length) return { reads: all, cut: [] };
-  return { reads: full, cut: all.filter(function (r) { return !hasQ(r) && r.no; }).map(function (r) { return String(r.no); }) };
+  var hasQ = function (r) { for (var k in (r.q || {})) if (r.q[k] > 0) return true; for (var d in (r.doubt || {})) return true; return false; };
+  var all = (list || []).filter(function (r) { return r && (r.no || r.centre || hasQ(r)); }), num = all.filter(function (r) { return r.no; }), side = num.length ? all.length - num.length : 0;
+  if (num.length) all = num;
+  var full = all.filter(hasQ);
+  if (!full.length) return { reads: all, cut: [], side: side };
+  return { reads: full, cut: all.filter(function (r) { return !hasQ(r) && r.no; }).map(function (r) { return String(r.no); }), side: side };
 }
 function rdApply(rd) {
   /* the note was saved before the reading came back: the photo is added to it */
@@ -3219,11 +3261,12 @@ function rdApply(rd) {
   var f = S.f;
   if (S.scr === 'note' && f && f.rdId === rd.id) { if (rd.photo) f.photo = rd.photo; if (rd.reads && rd.reads[rd.i]) rdFill(f, rd.reads[rd.i]);
     /* the form is redrawn at once, also while someone types in it: what was typed is in S.f, and the box keeps the focus */
-    var ae = document.activeElement, aid = ae && ae.id && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT') ? ae.id : ''; S.keepScroll = true; if (!S.modal) render(); if (aid) { var ne = document.getElementById(aid); if (ne) { try { ne.focus({ preventScroll: true }); } catch (x) {} } } }
+    var ae = document.activeElement, aid = ae && ae.id && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT') ? ae.id : ''; S.keepScroll = true; if (!S.modal) render(); else { S.waiting = true; drawModal(); } if (aid) { var ne = document.getElementById(aid); if (ne) { try { ne.focus({ preventScroll: true }); } catch (x) {} } }
+    if (rd.reads && rd.reads[rd.i] && !S.modal) noteTwinOpen(); }
 }
 /* what the photo says goes only where the form is still empty: what the person wrote stays */
 function rdFill(f, r) {
-  f.read = { no: r.no || '', date: r.date || '', centre: r.centre || '', q: r.q || {} };   /* beta 1.47: kept with the note, to teach the reader */
+  f.read = { no: r.no || '', date: r.date || '', centre: r.centre || '', q: r.q1 || r.q || {} }; f.noDoubt = r.noDoubt || null; f.once = !!r.once;   /* beta 1.47: kept with the note, to teach the reader */
   var db = view(), shot = S.rd && S.rd.at ? eatToday(S.rd.at) : todayStr();
   if (!f.no && r.no) f.no = String(r.no);
   /* beta 1.47: a red number not read: the next number of the booklet used last, to check */
@@ -3234,18 +3277,30 @@ function rdFill(f, r) {
   if ((!f.centre || (f.centreDef && f.centre === f.centreDef)) && r.centre) { f.centre = r.centre; f.centreDef = ''; }
   var anyq = false; for (var k in (f.q || {})) if (eatNum(f.q[k]) != null) anyq = true;
   if (!anyq && r.q) f.q = JSON.parse(JSON.stringify(r.q));
+  f.doubt = anyq ? null : r.doubt || null;   /* who wrote the quantities already is not asked again */
   if (!(f.parts || []).length && r.parts) f.parts = JSON.parse(JSON.stringify(r.parts));
   /* beta 1.47: a note for two places ("Misundu and Luigi canteen") without the part of each: the part of the second, estimated from the
      last notes of the two places; a part read without its quantity: estimated the same way */
   var two = eatPlacesIn(db, r.placeText || '');
   if (!(f.parts || []).length && two.length >= 2) {
     if (!f.centre || f.centre === two[1]) f.centre = two[0];
-    f.parts = []; for (var id in (f.q || {})) { var g = eatPartGuess(db, f.centre, two[1], id, f.q[id]); if (g) { var pq = {}; pq[id] = g.n; f.parts.push({ to: two[1], name: (eatCentre(db, two[1]) || {}).name || two[1], q: pq, est: true }); } }
+    f.parts = []; var tq = JSON.parse(JSON.stringify(f.q || {})); for (var dk in (f.doubt || {})) tq[dk] = Math.min(f.doubt[dk][0] || f.doubt[dk][1], f.doubt[dk][1] || f.doubt[dk][0]);
+    for (var id in tq) { var g = eatPartGuess(db, f.centre, two[1], id, tq[id]); if (g) { var pq = {}; pq[id] = g.n; f.parts.push({ to: two[1], name: (eatCentre(db, two[1]) || {}).name || two[1], q: pq, est: true }); } }
   }
   (f.parts || []).forEach(function (pt) { for (var k2 in pt.q) if (!(pt.q[k2] > 0) && pt.to) { var g2 = eatPartGuess(db, f.centre, pt.to, k2, f.q[k2]); if (g2) { pt.q[k2] = g2.n; pt.est = true; } } });
   if (!f.remark && r.remark) f.remark = r.remark;
   if (!f.recv && r.recv) f.recv = r.recv;
 }
+/* beta 1.71: the foods whose quantity the two readings of the photo give differently, until the person writes them */
+function rdDoubts(f) { return Object.keys(f.doubt || {}).filter(function (k) { var it = eatItem(view(), k); return it && it.stock && eatNum(f.q[k]) == null; }); }
+function doubtWords(it, d) { var a = Math.min(d[0], d[1]), b = Math.max(d[0], d[1]); return a ? fmt(a) + ' or ' + qtyUnit(b, it.unit) : qtyUnit(b, it.unit) + ', or not on the note'; }
+function doubtBox(f, it) {
+  if (rdDoubts(f).indexOf(it.id) < 0) return '';
+  var d = f.doubt[it.id].slice().sort(function (x, y) { return x - y; });
+  return banner('warn', 'Not clear: ' + esc(doubtWords(it, d)) + '. Look at the ' + (S.rd && S.rd.inbox ? 'photo' : 'paper') + '.') +
+    '<div class="two">' + d.map(function (n) { return btn(n ? esc(qtyUnit(n, it.unit)) : 'Not on the note', 'data-a="rdPick" data-k="' + it.id + '" data-n="' + n + '"'); }).join('') + '</div>';
+}
+A.rdPick = function (el) { S.f.q[el.getAttribute('data-k')] = el.getAttribute('data-n'); S.keepScroll = true; render(); };
 function rdBox(f) {
   var rd = S.rd; if (!rd || f.rdId !== rd.id) return '';
   var nl = rd.inbox ? inboxLeft().length : 0;
@@ -3256,7 +3311,8 @@ function rdBox(f) {
   if (rd.state === 'reading') return img + '<p role="status" class="small">Reading the photo… <strong class="num" id="rdsec">' + Math.round((Date.now() - rd.t0) / 1000) + '</strong> s. You can write the note meanwhile.</p>';
   if (rd.state === 'offline') return img + banner('warn', 'There is no internet, so write the note by hand; the photo is not sent.');
   if (rd.state === 'failed') return img + banner('warn', 'The photo could not be read (' + esc(rd.why) + '). Write the note here' + (rd.photo ? '. The photo stays with it.' : '.'));
-  return img + banner('warn', (rd.inbox ? 'Filled in from the photo, so check every number with the photo.' : 'Filled in from the photo, so check every number with the paper.') + readerWeak() + ((rd.cut || []).length ? ' Note ' + rd.cut.map(esc).join(', ') + ' is cut at the edge of the photo and is left out. Save it from its own photo.' : '') + (rd.reads.length > rd.i + 1 ? ' The photo has ' + rd.reads.length + ' notes. The next one opens after you save this one.' : ''));
+  return img + banner('warn', (rd.inbox ? 'Filled in from the photo, so check every number with the photo.' : 'Filled in from the photo, so check every number with the paper.') + readerWeak() + ((rd.cut || []).length ? ' Note ' + rd.cut.map(esc).join(', ') + ' is cut at the edge of the photo and is left out. Save it from its own photo.' : '') + (rd.side ? ' The note beside, with no red number in sight, is left out.' : '') + (rdDoubts(f).length ? ' Not clear: ' + listWords(rdDoubts(f).map(function (k) { return esc(eatItem(view(), k).name.toLowerCase()); })) + '. Write the quantity below.' : '') +
+    (f.once ? ' This photo was read only once, so look twice at each quantity.' : '') + (rd.reads.length > rd.i + 1 ? ' The photo has ' + rd.reads.length + ' notes. The next one opens after you save this one.' : ''));
 }
 A.dvRetry = function () { if (S.dv && S.dv.data) dvRead(); };
 A.say = function () { try { speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance('The photo says: ' + S.dv.sentence + ' Is this correct?'); u.lang = 'en-GB'; u.rate = 0.9; speechSynthesis.speak(u); } catch (e) {} };
@@ -3341,8 +3397,8 @@ function openWithLink(text) {
   linkIn(cfg);
 }
 /* this device has the link of the staff now: from the message, or from the work account (open.js) */
-function linkIn(cfg) {
-  useLink(cfg); S.msg = ''; S.f = {}; readLink(); S.scr = 'signin'; render();
+function linkIn(cfg, to) {
+  useLink(cfg); S.msg = ''; S.f = {}; readLink(); S.scr = to || 'signin'; render();
   hello().then(function (res) { if (res && res.empty) { S.scr = 'setup'; S.f = {}; } render(); });
 }
 A.linkOpen = function () { openWithLink(S.f.lk); };
@@ -3363,34 +3419,51 @@ A.setupSave = function () {
     return hello().then(function () { S.f = {}; S.msg = ''; S.good = 'PINs saved, so now sign in with the overview PIN and add the names.'; S.scr = 'signin'; render(); });
   }).catch(function () { S.busy = false; S.msg = 'There is no internet, and the first use needs it.'; render(); });
 };
-A.mode = function (el) { S.pinMode = el.getAttribute('data-m'); S.pin = ''; S.msg = ''; S.scr = 'pin'; render(); };
+A.mode = function (el) {
+  var m = el.getAttribute('data-m'); S.pinMode = m; S.pin = ''; S.msg = ''; S.notice = ''; S.gMsg = '';
+  if (openHere(m)) return openMode(m);
+  /* beta 1.71 (Mauro, 28/12: the person of the deliveries "dovrebbe essere senza PIN addirittura"): Deliveries opens with one tap when the
+     Overview took its PIN away, or when this phone has already written it once */
+  if (m === 'delivery') { if (delOpen()) return enterAs(m, 'open'); if (KV.get('dcred', '')) return enterKnown(m, KV.get('dcred', '')); }
+  S.scr = 'pin'; render();
+};
+function delOpen() { return !!((view().settings || {}).delivery || {}).open; }
+/* the PIN of Deliveries, written once on this phone, is kept as the sign in keeps it (never the four numbers) */
+function delKeep(cred) { if (cred && cred !== 'open') KV.set('dcred', cred); }
+function enterAs(mode, cred) {
+  if (cred !== 'open') { S.verif[mode] = sha256('v:' + cred); KV.set('verif', S.verif); }
+  if (mode === 'delivery') delKeep(cred);
+  KV.set('lastmode', mode); S.sess = { mode: mode, cred: cred, nid: '', name: mode === 'delivery' ? 'Deliveries' : '', centre: '' }; KV.set('sess', S.sess); S.pin = ''; S.good = ''; startSession();
+}
+/* beta 1.26 (Mauro, 1/12: "il tempo di accesso dopo il login è aumentato", Seferino pressed several times): a PIN this phone has
+   already checked with the server opens at once; the server checks it again behind, and a PIN changed in the meantime signs out */
+function enterKnown(mode, cred) {
+  enterAs(mode, cred);
+  post({ action: 'login', mode: mode, cred: cred }).then(function (res) {
+    S.online = true;
+    if (res && !res.ok && res.error === 'pin' && S.sess && S.sess.cred === cred) { delete S.verif[mode]; KV.set('verif', S.verif); signOut('This PIN has changed, so type the new PIN.'); }
+  })['catch'](function () { S.online = false; });
+}
 A.key = function (el) {
   var k = el.getAttribute('data-k');
   if (k === 'del') { S.pin = S.pin.slice(0, -1); S.msg = ''; return render(); }
   if (k !== 'ok') { if (S.pin.length >= 4) return; S.pin += k; S.msg = ''; return render(); }
   if (S.pin.length !== 4) return;
   var mode = S.pinMode, st = (view().settings || {})[mode];
+  if (openHere(mode)) return openPin(mode);
+  /* the settings are still on their way (the first seconds of a new link): the PIN waits for them */
+  if ((!st || !st.salt) && S.cfg && !S.saltAsked) { S.saltAsked = true; S.busy = true; render(); return hello().then(function () { S.busy = false; if (S.scr === 'pin' && S.pin.length === 4) A.key(el); S.saltAsked = false; }); }
   if (!st || !st.salt) { S.msg = mode === 'delivery' && view().settings && view().settings.entry ? 'The overview has not set the deliveries PIN yet.' : 'Open CYP EAT once with internet.'; errSignal(); return render(); }
-  var cred = credOf(st.salt, S.pin), pin = S.pin;
-  function enterAs() { S.verif[mode] = sha256('v:' + cred); KV.set('verif', S.verif); KV.set('lastmode', mode); S.sess = { mode: mode, cred: cred, nid: '', name: mode === 'delivery' ? 'Deliveries' : '', centre: '' }; KV.set('sess', S.sess); S.pin = ''; S.good = ''; startSession(); }
-  /* beta 1.26 (Mauro, 1/12: "il tempo di accesso dopo il login è aumentato", Seferino pressed several times): a PIN this phone has
-     already checked with the server opens at once; the server checks it again behind, and a PIN changed in the meantime signs out */
-  if (S.verif[mode] && S.verif[mode] === sha256('v:' + cred)) {
-    enterAs();
-    post({ action: 'login', mode: mode, cred: cred }).then(function (res) {
-      S.online = true;
-      if (res && !res.ok && res.error === 'pin' && S.sess && S.sess.cred === cred) { delete S.verif[mode]; KV.set('verif', S.verif); signOut('This PIN has changed, so type the new PIN.'); }
-    })['catch'](function () { S.online = false; });
-    return;
-  }
+  var cred = credOf(st.salt, S.pin);
+  if (S.verif[mode] && S.verif[mode] === sha256('v:' + cred)) return enterKnown(mode, cred);
   S.busy = true; render();
   post({ action: 'login', mode: mode, cred: cred }).then(function (res) {
     S.busy = false; S.online = true;
-    if (res && res.ok) return enterAs();
+    if (res && res.ok) return enterAs(mode, cred);
     S.pin = ''; S.msg = res && res.error === 'locked' ? 'Too many wrong PINs, so wait one minute before trying again.' : 'Wrong PIN. Try again.'; errSignal(); render();
   }).catch(function () {
     S.busy = false; S.online = false;
-    if (S.verif[mode] && S.verif[mode] === sha256('v:' + cred)) return enterAs();
+    if (S.verif[mode] && S.verif[mode] === sha256('v:' + cred)) return enterAs(mode, cred);
     S.pin = ''; S.msg = S.verif[mode] ? 'Wrong PIN. Try again.' : 'There is no internet, and the first time on this phone needs it.'; errSignal(); render();
   });
 };
@@ -3590,6 +3663,11 @@ A.noteVoid = function (el) {
 };
 function queueNote(centre, date, data) { queue({ kind: 'entry', e: { type: 'note', centre: centre, date: date, meal: '', data: data, by: S.sess.nid || '', byName: myName() || 'Overview', at: nowIso() } }); }
 A.noteNew = function () { S.noteNo = ''; go('note'); };
+/* beta 1.71: a missing number is written from its row; the date is filled in only when the notes before and after have the same one */
+A.noteGap = function (el) {
+  var no = el.getAttribute('data-no'), n = eatNoteNear(view(), no); S.noteNo = ''; S.notePre = { no: no }; go('note');
+  S.f.date = n.prev && n.next && n.prev.date === n.next.date ? n.prev.date : ''; render();
+};
 A.noteOpen = function (el) { S.noteNo = el.getAttribute('data-no'); go('note'); };
 A.partAdd = function () {
   var db = view(), f = S.f, to = (document.getElementById('pto') || {}).value, id = (document.getElementById('pit') || {}).value, n = eatNum((document.getElementById('pqt') || {}).value), it = eatItem(db, id), have = eatNum(f.q[id]) || 0;
@@ -3608,32 +3686,74 @@ A.noteSave = function () {
   var f = S.f, db = view(), no = eatNoteNo(f.no), q = {}, any = false, dl = S.sess.mode === 'delivery';
   function bad(m) { S.notice = m; if (dl) errSignal(); return render(); }
   if (!no) return bad(L('Write the red number of the note.'));
+  if (!f.date) return bad(L('Write the date on the note.'));
   if (!eatIsDate(f.date) || f.date > todayStr()) return bad(L('The date cannot be after today.'));
   if (!eatCentre(db, f.centre)) return bad(L('Choose who the note is for.'));
   for (var k in f.q) { var n = eatNum(f.q[k]); if (n != null && n > 0) { q[k] = n; any = true; } }
+  var dbt = rdDoubts(f); if (dbt.length) return bad('Write the quantity of ' + listWords(dbt.map(function (k) { return eatItem(db, k).name.toLowerCase(); })) + '. The photo is not clear.');
   if (!any) return bad(L('Write at least one quantity.'));
-  var other = eatNote(db, no);
-  if (other && no !== f.orig && f.dupOk !== no) { f.dupOk = no; return bad('Note ' + no + L(' is already saved') + ' (' + centreName(other.centre) + ', ' + dayName(other.date) + '). ' + L('Press Save again to replace it.')); }
+  if (noteTwinOpen(true)) return;
   /* a new number for the same paper note: the old number is removed */
   if (f.orig && f.orig !== no) { var old = eatNote(db, f.orig); if (old) queueNote(old.centre, old.date, { no: old.data.no, q: old.data.q, days: old.data.days, remark: old.data.remark, recv: old.data.recv, off: true }); }
   queueNote(f.centre, f.date, { no: no, q: q, parts: (f.parts || []).filter(function (pt) { return pt.to !== f.centre; }), days: f.days || null, remark: (f.remark || '').trim(), recv: (f.recv || '').trim(), photo: f.photo || '', read: f.read && f.rdId ? f.read : null });
   if (dl) okSignal();
+  noteNext(f, no, null);
+};
+/* after a note is saved, or left as it was (kept: the note saved before): the next note of the photo, else the page the person came from */
+function noteNext(f, no, kept) {
+  var dl = S.sess.mode === 'delivery', said = 'Note ' + no + (kept ? ' was already saved and did not change.' : ' saved.');
   var rd = f.rdId && S.rd && S.rd.id === f.rdId ? S.rd : null;
   if (rd) {
-    rd.saved.push(no); if (!f.photo) rd.savedNo = no; rd.i++;
-    if (rd.reads && rd.i < rd.reads.length) { S.noteNo = ''; S.notePre = null; go('note'); S.f.rdId = rd.id; if (rd.photo) S.f.photo = rd.photo; rdFill(S.f, rd.reads[rd.i]); S.good = 'Note ' + no + ' saved. Now the next note of the photo.'; return render(); }
-    if (rd.inbox) { inboxDone(rd.inbox, false); S.rd = null; }
-    if (dl) { S.dv = { step: 'saved', nos: rd.saved, unclear: 0 }; return go('deliver'); }
+    if (!kept) { rd.saved.push(no); if (!f.photo) rd.savedNo = no; }
+    rd.i++;
+    if (rd.reads && rd.i < rd.reads.length) { S.noteNo = ''; S.notePre = null; go('note'); S.f.rdId = rd.id; if (rd.photo) S.f.photo = rd.photo; rdFill(S.f, rd.reads[rd.i]); S.good = said + ' Now the next note of the photo.'; render(); noteTwinOpen(); return; }
+    if (rd.inbox) { inboxDone(rd.inbox, !rd.saved.length); S.rd = null; }
+    if (dl) { S.dv = rd.saved.length ? { step: 'saved', nos: rd.saved, unclear: 0 } : { step: 'start' }; go('deliver'); if (kept) { S.good = said; render(); } return; }
   }
   if (dl) {
     /* back to the photos: the next note of the same picture, or the thank you */
     var v = S.dvBack; S.dvBack = null;
-    if (v && v.reads) { v.saved.push(no); if (v.i + 1 < v.reads.length) { v.i++; v.sentence = readSentence(view(), v.reads[v.i]); S.dv = v; } else S.dv = { step: 'saved', nos: v.saved, unclear: v.unclear }; }
-    else { S.dv = { step: 'start' }; go('snap'); S.good = 'Note ' + no + ' saved.'; return render(); }
+    if (v && v.reads) { if (!kept) v.saved.push(no); if (v.i + 1 < v.reads.length) { v.i++; v.sentence = readSentence(view(), v.reads[v.i]); S.dv = v; } else S.dv = v.saved.length ? { step: 'saved', nos: v.saved, unclear: v.unclear } : { step: 'start' }; }
+    else { S.dv = { step: 'start' }; go('snap'); S.good = said; return render(); }
     return go('deliver');
   }
-  S.week = eatMonday(f.date); go('deliveries'); S.good = 'Note ' + no + ' saved.'; render();
-};
+  S.week = eatMonday(kept ? kept.date : f.date); go('deliveries'); S.good = said; render();
+}
+/* beta 1.71 (comment of Mauro, 28/12: "if its already saved, press again ... dovrebbe essere più chiaro, dovrebbe apparire subito come pop up"):
+   the number of a note already saved opens a window at once: when the photo gives that number, when the person writes it, and on Save. The
+   window shows the saved note and the one on the page. Before, a line on top asked to press Save twice. A number removed, cancelled or torn
+   is not a saved note: the note written now takes its place with no question. */
+function noteTwin(f) {
+  var no = f ? eatNoteNo(f.no) : '', o = no && no !== f.orig && f.dupOk !== no ? eatNote(view(), no) : null;
+  return o && !o.data.off ? o : null;
+}
+function noteWhat(db, q, parts) { var w = noteItems(db, q || {}); return w && (parts || []).length ? w + ' · of these, ' + partsText(db, parts) : w; }
+function noteFood(f) { var q = {}; for (var k in (f.q || {})) { var n = eatNum(f.q[k]); if (n != null && n > 0) q[k] = n; } return q; }
+function noteTwinOpen(save) {
+  var f = S.f, o = S.scr === 'note' ? noteTwin(f) : null; if (!o) return false;
+  var ae = document.activeElement; if (ae && ae.blur && ae !== document.body) ae.blur();
+  if (save && S.sess.mode === 'delivery') errSignal();
+  S.notice = ''; f.twinSave = !!save;
+  openModal(function () {
+    var db = view(), no = o.data.no, q = noteFood(f), dbt = rdDoubts(f), here = [noteWhat(db, q, (f.parts || []).filter(function (pt) { return pt.to !== f.centre; }))].concat(dbt.map(function (k) { var it = eatItem(db, k); return it.name + ' ' + doubtWords(it, f.doubt[k]); })).filter(Boolean).join(' · '), was = noteWhat(db, o.data.q, o.data.parts), rd = f.rdId && S.rd && S.rd.id === f.rdId ? S.rd : null, diff = [];
+    /* what the photo did not say (a date set to the day of the photo, no centre) is not a difference */
+    var day = rd && f.dateWhy === 'none' ? '' : f.date, same = [], line = function (c, d, w) { return esc((c ? centreName(c) : 'No centre') + ', ' + (d ? dayName(d) : 'no date')) + '<br>' + esc(w); };
+    [['centre', o.centre, f.centre], ['date', o.date, day], ['food', was, dbt.length ? '' : here]].forEach(function (x) { if (x[2]) (x[1] === x[2] ? same : diff).push(x[0]); });
+    var body = '<dl class="twin"><dt>' + L('Saved') + '</dt><dd>' + line(o.centre, o.date, was) + '</dd>' + (here ? '<dt>' + L(rd ? 'On this photo' : 'On this page') + '</dt><dd>' + line(f.centre, day, here) + '</dd>' : '') + '</dl>' +
+      (here ? '<p>' + (diff.length ? 'Different ' + listWords(diff) + '.' : (same.length ? 'Same ' + listWords(same) + '.' : '')) + '</p>' : '') + (rd ? '<img class="photo twinimg" src="' + rd.img + '" alt="The photo of the delivery note">' : '');
+    var keep = f.orig ? '' : (here || rd ? btn(L('Keep the saved note'), 'data-a="twinKeep"', 'primary block') : btn(L('Open the saved note'), 'data-a="twinSee"', 'primary block'));
+    return sheet('twint', 'Note ' + esc(no) + L(' is already saved'), body, '<div class="twinfoot">' + keep + btn(L('Correct the number'), 'data-a="twinNo"', 'block') + (here || rd ? btn(L('Replace the saved note'), 'data-a="twinPut"', 'block') : '') +
+      (rd && rd.inbox && !f.orig ? small('Keep: this photo leaves the list and stays on Drive.') : '') + '</div>');
+  });
+  return true;
+}
+/* the number was written by hand: after the tap that left the box, so that tap is not lost */
+A.noteNoSet = function () { var f = S.f; setTimeout(function () { if (S.scr === 'note' && S.f === f && !S.modal) noteTwinOpen(); }, 60); };
+A.twinKeep = function () { var f = S.f, o = noteTwin(f); closeModal(); if (o) noteNext(f, o.data.no, o); };
+A.twinSee = function () { var no = eatNoteNo(S.f.no); closeModal(); S.dvBack = null; S.notePre = null; S.noteNo = no; go('note'); };
+A.twinNo = function () { closeModal(); var el = document.getElementById('nno'); if (el) { el.focus(); el.select(); } };
+/* from Save the note is saved; before Save the person still checks the form, and the button says what Save will do */
+A.twinPut = function () { var f = S.f, save = f.twinSave; f.dupOk = eatNoteNo(f.no); closeModal(); if (save) return A.noteSave(); S.keepScroll = true; render(); };
 /* beta 1.47 (Mauro, 7/12: "mi riporta in alto e devo tornare giù e premere una seconda volta: dovrebbe uscire un prompt"): a sheet asks */
 A.noteOff = function () {
   var no = S.f.orig; openModal(function () {
@@ -3760,7 +3880,7 @@ function homeTodo(db, cs, t) {
   });
   if (inboxCount()) out.push([1, null, tag('warn', 'Photos'), plural(inboxCount(), 'photo', 'photos') + ' of delivery notes to check.', 'Open them and save the notes.', 'data-a="go" data-to="deliveries"']);
   var gaps = eatNoteGaps(db);
-  if (gaps.length) out.push([2, null, tag('', 'Notes'), 'Some delivery note numbers were skipped: ' + esc(gapsText(gaps)) + '. Check them.', 'Find the paper notes of these days and save them, or ask the canteen why the numbers are missing.', 'data-a="go" data-to="deliveries"']);
+  if (gaps.length) out.push([2, null, tag('', 'Notes'), 'Delivery notes not saved: ' + esc(gapsText(gaps)) + '. The notes before and after are saved.', 'Open the list, then write each note or mark it as cancelled.', 'data-a="go" data-to="deliveries"']);
   return out.sort(function (x, y) { return x[0] - y[0]; });
 }
 function homeTodoHtml(db, cs, t) {
@@ -4217,7 +4337,11 @@ A.pinSave = function () {
   var salt = uid() + uid(), cred = credOf(salt, p), w = S.f.which;
   queue({ kind: 'pin_set', which: w, salt: salt, cred: cred });
   if (w === 'admin') { S.sess.cred = cred; KV.set('sess', S.sess); S.verif.admin = sha256('v:' + cred); KV.set('verif', S.verif); }
-  S.msg = ''; closeModal(); S.good = ({ entry: 'Data entry PIN', admin: 'Overview PIN', delivery: 'Deliveries PIN' }[w]) + ' saved.' + (w === 'entry' ? ' Send the new PIN to the people who count.' : (w === 'delivery' ? ' Send the link and this PIN to the person who brings the deliveries.' : '')); S.keepScroll = true; render();
+  S.msg = ''; closeModal(); S.good = ({ entry: 'Data entry PIN', admin: 'Overview PIN', delivery: 'Deliveries PIN' }[w]) + ' saved.' + (w === 'entry' ? ' Send the new PIN to the people who count.' : (w === 'delivery' ? ' Send this PIN to the person who brings the deliveries: they write it once on their phone.' : '')); S.keepScroll = true; render();
+};
+A.delOpenSet = function (el) {
+  var on = !!el.getAttribute('data-v'); if (on === delOpen()) return;
+  queue({ kind: 'pin_open', on: on }); S.good = on ? 'Deliveries opens with no PIN.' : 'Deliveries asks its PIN once on each phone.'; S.keepScroll = true; render();
 };
 A.copyLink = function () {
   var code = btoa(S.cfg.url + '|' + S.cfg.key).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -4338,19 +4462,69 @@ SCREENS.bridge = function () {
 };
 A.bridgeNow = function () { bridgeGo(); };
 A.bridgeSign = function () { S.scr = 'signin'; S.pin = ''; render(); };
-/* ===== beta 1.70 (Mauro, 28/12: "togli richiesta link quando si entra con account cicetekelo"): a device with no link opens CYP EAT with
-   the work account. Google says who the person is, the database checks it (eatOpen in core.js) and gives the link of the staff; then the
-   three accesses and the PIN, as before. Once on each device. Who has no cicetekelo.org account still uses the link, closed under the button.
-   As CYP EDU 1.94: the address of the database and the client ID of Google are not secret, the key is. ===== */
+/* ===== a device with no link (beta 1.70, Mauro 28/12: "togli richiesta link quando si entra con account cicetekelo"; beta 1.71, Mauro 28/12:
+   "non voglio che si entri con Google in enter data o in deliveries. In overview si"). The three accesses are there at once:
+   Enter data asks its PIN; Deliveries opens with a tap, or with its PIN once on this phone (as the Overview chose); Overview asks the work
+   account once on this device, then its PIN. The database checks the PIN or the account and gives the key (eatOpen, eatOpenPin in core.js).
+   Who has the link of the staff still uses it. The address of the database and the client ID of Google are not secret, the key is. ===== */
 var EAT_OPEN_AT = { url: 'https://script.google.com/macros/s/AKfycbwpaMt0G-szo0vEMvxhGgsKsNJL3kJE7C902beScRFtDHWpqyP4pbeyMUu8ywdl3OmF/exec', client: EAT_CLIENT };
 /* Google shows its button only on the address of the app; the tests give their own database (window.EAT_TEST_OPEN) */
 function openGoogle() { return window.EAT_TEST_OPEN || (location.origin + '/' === EAT_HOME ? EAT_OPEN_AT : null); }
+/* true when this access has to be opened here: no key yet, or a key that does not open it */
+function openHere(m) { return !!openGoogle() && (!S.cfg || keyRank(S.cfg) < { delivery: 0, entry: 1, admin: 2 }[m]); }
+S.openSalt = {};
+/* one question to the database: with no PIN it answers with the salt of the PIN, or opens at once when the access has none */
+function openAsk(m, cred) {
+  var q = { action: 'open', mode: m }; if (cred) q.cred = cred;
+  return post(q, 40000, { url: openGoogle().url }).then(function (r) { S.online = true; if (r && r.error === 'ask') S.openSalt[m] = r.salt; return r; });
+}
+function openIn(m, cred, r) {
+  useLink({ url: openGoogle().url, key: r.key }); if (r.hello && r.hello.ok) helloKeep(r.hello);
+  S.f = {}; S.msg = ''; S.notice = ''; S.openSalt = {}; readLink(); enterAs(m, cred);
+}
+function openWhy(r) {
+  var e = r && r.error;
+  if (e === 'locked') { var n = Math.max(1, Math.ceil((Date.parse(r.until) - Date.now()) / 60000)); return 'Too many wrong PINs. Wait ' + plural(n, 'minute', 'minutes') + ', then try again.'; }
+  if (e === 'pin') return 'Wrong PIN. Try again.';
+  if (e === 'no_pin') return 'The office has not set this PIN yet.';
+  return 'CYP EAT cannot open now. Try again later.';
+}
+var OPEN_NO_NET = 'There is no internet, and the first time on this phone needs it.';
+function openNoAnswer() { return navigator.onLine === false ? OPEN_NO_NET.replace('phone', deviceWord()) : 'There is no answer from the database. Check the internet, then try again.'; }
+function openMode(m) {
+  if (m === 'admin') { S.scr = 'nolink'; return render(); }
+  if (m === 'entry') { S.scr = 'pin'; render(); if (!S.openSalt[m]) openAsk(m)['catch'](function () {}); return; }
+  if (S.opening) return;
+  S.opening = true; render();
+  openAsk(m).then(function (r) {
+    S.opening = false; if (S.sess || S.scr !== 'signin') return render();
+    if (r && r.ok && r.key) return openIn(m, 'open', r);
+    if (r && r.error === 'ask') S.scr = 'pin'; else { S.notice = openWhy(r); errSignal(); }
+    render();
+  })['catch'](function () { S.opening = false; S.notice = openNoAnswer(); errSignal(); render(); });
+}
+/* the four numbers are written: checked by the database */
+function openPin(m) {
+  var pin = S.pin; S.busy = true; S.msg = ''; render();
+  var stop = function (msg) { S.busy = false; S.pin = ''; S.msg = msg; errSignal(); render(); };
+  (S.openSalt[m] ? Promise.resolve(null) : openAsk(m)).then(function (r) {
+    if (r && r.ok && r.key) { S.busy = false; return openIn(m, 'open', r); }   /* the PIN was taken away in the meantime */
+    if (r && r.error !== 'ask') return stop(openWhy(r));
+    var cred = credOf(S.openSalt[m], pin);
+    return openAsk(m, cred).then(function (r2) {
+      if (S.sess || S.scr !== 'pin' || S.pinMode !== m) { S.busy = false; return; }   /* Back while it was checking */
+      if (r2 && r2.ok && r2.key) { S.busy = false; return openIn(m, cred, r2); }
+      if (r2 && r2.error === 'pin') { S.openSalt[m] = ''; openAsk(m)['catch'](function () {}); }   /* the PIN may have changed: its salt again */
+      stop(openWhy(r2));
+    });
+  })['catch'](function () { stop(openNoAnswer()); });
+}
 SCREENS.nolink = function () {
   if (!openGoogle()) return projectLogo() + title('Open the link you received') + linkForm();
   var w = deviceWord();
   setTimeout(gsiMount, 0);
-  return projectLogo() + title('Open CYP EAT') +
-    '<p>Sign in with your cicetekelo.org account. You do it only once on this ' + w + '. Then CYP EAT asks for the PIN.</p>' +
+  return backBtn('signin', 'Back') + title('Overview') +
+    '<p>Sign in with your cicetekelo.org account. You do it only once on this ' + w + '. Then CYP EAT asks for the overview PIN.</p>' +
     (navigator.onLine === false ? banner('warn', 'No internet. Connect this ' + w + ' to sign in.') : '') +
     (S.gMsg ? banner('danger', esc(S.gMsg), 'alert') : '') +
     (S.gBusy ? '<p class="gsibtn" role="status">' + ic('sync') + 'Checking the account…</p>' : '<div class="gsibtn" id="gsibtn"></div>') +
@@ -4381,7 +4555,7 @@ function openGot(resp) {
   S.gBusy = true; S.gMsg = ''; render();
   var end = function (m, link) { S.gBusy = false; S.gMsg = m; if (link) { S.fo = S.fo || {}; S.fo.haslink = true; } render(); };
   post({ action: 'open', idToken: resp && resp.credential }, 40000, { url: at.url }).then(function (r) {
-    if (r && r.ok && r.key) { S.gBusy = false; S.gMsg = ''; return linkIn({ url: at.url, key: r.key }); }
+    if (r && r.ok && r.key) { S.gBusy = false; S.gMsg = ''; S.pinMode = 'admin'; S.pin = ''; return linkIn({ url: at.url, key: r.key }, 'pin'); }
     var e = r && r.error;
     if (e === 'google') return end('Google did not confirm the account. Try again.');
     if (e === 'not_work') return end((r.email || 'This account') + ' is not a cicetekelo.org account. Choose your cicetekelo.org account, or use the link.', true);
@@ -4784,7 +4958,8 @@ function boot() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }
   /* beta 1.67: the old address is only a bridge to the new one */
   if (onOldHome()) return bridgeStart();
-  if (!S.cfg) { S.scr = 'nolink'; return render(); }
+  if (!S.cfg) { S.scr = openGoogle() ? 'signin' : 'nolink'; return render(); }   /* beta 1.71: the three accesses, also with no link */
+  if (S.sess && S.sess.mode === 'delivery') delKeep(S.sess.cred);
   if (S.sess) { startSession(); hello(); return; }
   S.scr = 'signin'; render();
   hello().then(function (res) { if (res && res.empty) { S.scr = 'setup'; S.f = {}; } render(); });
