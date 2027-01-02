@@ -407,6 +407,14 @@ textarea.cyp-input{resize:none}
 .gapbtns { margin-top: var(--space-2); }
 .gapbtns .cyp-btn { height: auto; min-height: 48px; padding: var(--space-1) var(--space-2); white-space: normal; }
 .gapnear span { display: block; font-size: 0.8125rem; font-weight: 400; }
+/* beta 1.72: the requests of CYP FIN, for each month the foods and then the requests with their state */
+.finm { display: grid; gap: var(--space-2); }
+.finm + .finm { margin-top: var(--space-4); }
+.finm .cyp-table th.num { white-space: normal; vertical-align: bottom; }
+.finm td { vertical-align: top; }
+.finm td .cyp-tag { display: flex; width: fit-content; margin: 2px 0 2px auto; }
+.finreq { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.finreq li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 </style>
 </head>
 <body>
@@ -1615,7 +1623,7 @@ SCREENS.deliveries = function () {
   if (gaps.length) out += banner('danger', 'Missing notes: ' + gapsText(gaps) + '. The notes before and after these numbers are saved. ' + (S.sess.mode === 'admin' ? 'Find them below, one by one.' : 'Find these in the booklet and save them, or ask for a photo. Write a torn or cancelled note in a comment.'));
   if (gaps.length && S.sess.mode === 'admin') out += gapsCard(db, gaps);
   /* beta 1.65: the bin of the delivery notes, for the office: a note removed by mistake comes back as it was */
-  if (S.sess.mode === 'admin') out += giftsCard(db) + trashCard(db);
+  if (S.sess.mode === 'admin') out += finCard(db) + giftsCard(db) + trashCard(db);
   var any = false;
   places(db).forEach(function (c) {
     var ns = notes.filter(function (n) { return eatNoteHas(n, c.id); }); if (!ns.length) return; any = true;
@@ -3881,6 +3889,7 @@ function homeTodo(db, cs, t) {
   if (inboxCount()) out.push([1, null, tag('warn', 'Photos'), plural(inboxCount(), 'photo', 'photos') + ' of delivery notes to check.', 'Open them and save the notes.', 'data-a="go" data-to="deliveries"']);
   var gaps = eatNoteGaps(db);
   if (gaps.length) out.push([2, null, tag('', 'Notes'), 'Delivery notes not saved: ' + esc(gapsText(gaps)) + '. The notes before and after are saved.', 'Open the list, then write each note or mark it as cancelled.', 'data-a="go" data-to="deliveries"']);
+  finTodo(db, t).forEach(function (x) { out.push(x); });   /* beta 1.72 */
   return out.sort(function (x, y) { return x[0] - y[0]; });
 }
 function homeTodoHtml(db, cs, t) {
@@ -4003,7 +4012,7 @@ function chartTraced(db, cs, sum) {
 
 SCREENS.home = function () {
   var db = view(), cs = canteens(db), t = todayStr();
-  inboxLoad();
+  inboxLoad(); finLoad();
   var sum = eatSummary(db, cs.map(function (c) { return c.id; }), t);
   var out = '<div class="pagehead"><h1 class="heading-2">General</h1><span class="muted">' + dayName(t) + '</span></div>';
   /* beta 1.55: the school holidays (the term calendar of Zambia): fewer meals are normal, the means use the term days */
@@ -4227,6 +4236,51 @@ A.giftOffDo = function () {
   if (S.sess.mode === 'delivery') { S.dv = { step: 'start' }; go(S.giftFrom === 'deliver' ? 'deliver' : 'snap'); } else go('deliveries');
   S.good = L('Donation removed') + ': ' + g.data.gift + '.'; render();
 };
+/* ===== beta 1.72 (Mauro, 2/1/2027: "voglio integrazione e coordinamento tra fin e eat, auto updates"): the requests of CYP FIN =====
+   A delivery note is the order of the canteen, and CYP FIN takes the quantities of a request from the notes. Here the office reads how far that
+   request is, month by month. A card in To decide only when a request asks for more than the notes: fewer is normal, the rest goes in the next one. */
+S.fin = KV.get('fin', null);
+function finLoad(force) {
+  if (!S.sess || S.sess.mode !== 'admin' || !S.cfg || S.finBusy || (!force && S.finAt && Date.now() - S.finAt < 120000)) return;
+  S.finBusy = true;
+  post({ action: 'fin', mode: S.sess.mode, cred: S.sess.cred }, 30000).then(function (res) {
+    S.finBusy = false; S.finAt = Date.now();
+    if (!res || !res.ok || !res.fin) return;   /* an old script, or CYP FIN cannot be read now: what is on this device stays */
+    var was = JSON.stringify(S.fin); S.fin = res.fin; KV.set('fin', S.fin);
+    if (was !== JSON.stringify(S.fin) && (S.scr === 'home' || S.scr === 'deliveries')) bgRender();
+  })['catch'](function () { S.finBusy = false; S.finAt = Date.now(); });
+}
+/* the words of CYP FIN for the state of a request */
+var FINST = { 'Review': ['warn', 'Waiting for the review'], 'Waiting': ['warn', 'Waiting for the Director'], 'To revise': ['warn', 'To revise'], 'Approved': ['ok', 'Approved'], 'Next week': ['warn', 'Moved to next week'], 'Paid': ['ok', 'Paid'] };
+function finMonth(ym) { return MONTHS[Number(ym.slice(5)) - 1] + ' ' + ym.slice(0, 4); }
+function finK(n) { return 'K ' + String(Math.round(n * 100) / 100).replace(/\B(?=(\d{3})+(?!\d))/, ','); }
+function finState(x) { var s = FINST[x.st] || ['', esc(x.st)]; return tag(s[0], s[1] + (x.paid ? ' ' + dmy(x.paid).slice(0, 5) : '')); }
+function finCard(db) {
+  finLoad();
+  if (!S.fin) return '';
+  var ms = eatFinCheck(db, S.fin, todayStr()); if (!ms.length) return '';
+  var over = ms.some(function (m) { return m.rows.some(function (r) { return r.over; }); });
+  return fold('fin', 'Requests in CYP FIN', over ? tag('warn', 'To check') : S.fin.length ? '' : 'none yet',
+    ms.map(function (m) {
+      var rs = [], by = {};
+      m.rows.forEach(function (r) { r.reqs.forEach(function (x) { if (!by[x.no]) rs.push(by[x.no] = { no: x.no, st: x.st, paid: x.paid, amount: 0 }); by[x.no].amount += x.amount; }); });
+      rs.sort(function (x, y) { return x.no < y.no ? -1 : 1; });
+      return '<div class="finm">' + h3(finMonth(m.ym)) + card(table([['Food'], ['Delivery notes', 1], ['Requested', 1]], m.rows.map(function (r) {
+        var it = eatItem(db, r.id), own = it.unit.toLowerCase().indexOf(it.name.toLowerCase().slice(0, 4)) === 0;
+        return ['<b>' + esc(it.name) + '</b>' + (own ? '' : ' <span class="small muted">' + esc(it.unit) + '</span>'), fmt(r.q), r.reqs.length ? '<b>' + fmt(r.asked) + '</b>' + (r.over ? tag('danger', fmt(r.over) + ' too many') : r.left ? tag('', fmt(r.left) + ' left') : '') : '-'];
+      }), null, { dense: true }) + (rs.length ? '<ul class="finreq">' + rs.map(function (x) { return '<li><b>' + esc(x.no) + '</b><span>' + finK(x.amount) + '</span>' + finState(x) + '</li>'; }).join('') + '</ul>' : m.open ? '' : small('Not requested yet.'))) + '</div>';
+    }).join(''), true);
+}
+function finTodo(db, t) {
+  if (!S.fin) return [];
+  var out = [];
+  eatFinCheck(db, S.fin, t).forEach(function (m) { m.rows.forEach(function (r) {
+    if (!r.over) return; var it = eatItem(db, r.id);
+    out.push([1, null, tag('warn', 'CYP FIN'), finMonth(m.ym) + ', ' + it.name.toLowerCase() + ': ' + esc(qtyUnit(r.asked, it.unit)) + ' requested in CYP FIN (' + r.reqs.map(function (x) { return esc(x.no); }).join(', ') + '), ' + esc(qtyUnit(r.q, it.unit)) + ' on the delivery notes.', 'Check the delivery notes of the month, then the request.', 'data-a="finOpen"']);
+  }); });
+  return out;
+}
+A.finOpen = function () { go('deliveries'); S.fo = { fin: true }; render(); var b = document.querySelector('[data-fold="fin"]'); if (b) b.scrollIntoView({ block: 'start' }); };
 function placesCard(db) {
   var pl = places(db).filter(function (c) { return c.place; });
   return small('The four centres, and other places without a canteen.') +
